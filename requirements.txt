@@ -2,3 +2,4 @@ psycopg[binary]>=3.2,<4
 python-dotenv>=1.0,<2
 pytest>=8,<9
 sqlglot>=30,<=31
+openai>=2.45,<3
