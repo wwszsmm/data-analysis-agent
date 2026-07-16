@@ -12,3 +12,7 @@ __pycache__/
 
 # Generated files
 outputs/
+
+logs/
+
+evaluation/results/

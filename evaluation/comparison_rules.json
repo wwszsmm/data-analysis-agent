@@ -1,0 +1,225 @@
+{
+  "q01_region_mission_count": {
+    "checks": [
+      {
+        "id": "mission_count_by_region",
+        "columns": [
+          {"expected": "region", "actual": ["region"]},
+          {"expected": "mission_count", "actual": ["mission_count"]}
+        ],
+        "ordered": false,
+        "row_policy": "exact"
+      }
+    ],
+    "answer_review_criteria": [
+      "All four regional mission counts are stated correctly.",
+      "Any highest or lowest region claim is supported by the rows."
+    ]
+  },
+  "q02_recent_region_leader": {
+    "checks": [
+      {
+        "id": "recent_region_leader",
+        "columns": [
+          {"expected": "region", "actual": ["region"]},
+          {"expected": "mission_count", "actual": ["mission_count"]}
+        ],
+        "ordered": true,
+        "row_policy": "prefix"
+      }
+    ],
+    "answer_review_criteria": [
+      "The answer identifies East Zone with 20 missions.",
+      "The three-month window is derived from the database maximum date."
+    ]
+  },
+  "q03_monthly_video_trend": {
+    "checks": [
+      {
+        "id": "monthly_video_trend",
+        "columns": [
+          {"expected": "month", "actual": ["month", "mission_month"], "normalizer": "month"},
+          {"expected": "total_video_count", "actual": ["total_video_count"]},
+          {"expected": "total_duration_minutes", "actual": ["total_duration_minutes", "total_video_duration_minutes"]}
+        ],
+        "ordered": true,
+        "row_policy": "exact"
+      }
+    ],
+    "answer_review_criteria": [
+      "All monthly totals are represented accurately.",
+      "Trend observations are supported by the returned values.",
+      "The answer does not invent a causal explanation such as seasonality."
+    ]
+  },
+  "q04_recent_failed_runs": {
+    "checks": [
+      {
+        "id": "recent_failed_runs",
+        "columns": [
+          {"expected": "run_id", "actual": ["run_id"]},
+          {"expected": "mission_date", "actual": ["mission_date"], "normalizer": "date"},
+          {"expected": "region", "actual": ["region"]},
+          {"expected": "failure_stage", "actual": ["failure_stage"]},
+          {"expected": "error_message", "actual": ["error_message"]}
+        ],
+        "ordered": true,
+        "row_policy": "exact"
+      }
+    ],
+    "answer_review_criteria": [
+      "All 10 listed runs match the returned result.",
+      "Any aggregate observation about regions or stages is counted correctly."
+    ]
+  },
+  "q05_highest_duplicate_rate": {
+    "checks": [
+      {
+        "id": "highest_duplicate_rate",
+        "columns": [
+          {"expected": "run_id", "actual": ["run_id"]},
+          {"expected": "mission_id", "actual": ["mission_id"]},
+          {"expected": "duplicate_removal_rate", "actual": ["duplicate_removal_rate"]}
+        ],
+        "ordered": true,
+        "row_policy": "exact"
+      }
+    ],
+    "answer_review_criteria": [
+      "The answer identifies run 1 and a duplicate removal rate of 0.48.",
+      "Any extra values stated are present in the returned query result."
+    ]
+  },
+  "q06_region_quality_rates": {
+    "checks": [
+      {
+        "id": "region_quality_rates",
+        "columns": [
+          {"expected": "region", "actual": ["region"]},
+          {
+            "expected": "average_duplicate_rate",
+            "actual": [
+              "average_duplicate_rate",
+              "avg_duplicate_removal_rate",
+              "avg_duplicate_removal_rate_pct"
+            ],
+            "normalizer": "rate"
+          },
+          {
+            "expected": "average_usable_rate",
+            "actual": [
+              "average_usable_rate",
+              "avg_final_usable_image_rate",
+              "avg_final_usable_image_rate_pct"
+            ],
+            "normalizer": "rate"
+          }
+        ],
+        "ordered": false,
+        "row_policy": "exact"
+      }
+    ],
+    "answer_review_criteria": [
+      "All regional rates are stated correctly.",
+      "Best and worst region claims are supported by the result."
+    ]
+  },
+  "q07_monthly_image_flow": {
+    "checks": [
+      {
+        "id": "monthly_image_flow",
+        "columns": [
+          {"expected": "month", "actual": ["month", "mission_month"], "normalizer": "month"},
+          {"expected": "total_extracted_images", "actual": ["total_extracted_images"]},
+          {"expected": "total_output_images", "actual": ["total_output_images"]}
+        ],
+        "ordered": true,
+        "row_policy": "exact"
+      }
+    ],
+    "answer_review_criteria": [
+      "All monthly extracted and output totals are stated correctly.",
+      "Any retention-rate claim is either calculated correctly or omitted."
+    ]
+  },
+  "q08_best_models_by_metric": {
+    "checks": [
+      {
+        "id": "best_map50",
+        "reference_sql": "SELECT model_name, model_version, map50 FROM model_metrics ORDER BY map50 DESC, model_version LIMIT 1",
+        "columns": [
+          {"expected": "model_name", "actual": ["model_name"]},
+          {"expected": "model_version", "actual": ["model_version"]},
+          {"expected": "map50", "actual": ["map50"]}
+        ],
+        "ordered": true,
+        "row_policy": "exact"
+      },
+      {
+        "id": "best_map50_95",
+        "reference_sql": "SELECT model_name, model_version, map50_95 FROM model_metrics ORDER BY map50_95 DESC, model_version LIMIT 1",
+        "columns": [
+          {"expected": "model_name", "actual": ["model_name"]},
+          {"expected": "model_version", "actual": ["model_version"]},
+          {"expected": "map50_95", "actual": ["map50_95"]}
+        ],
+        "ordered": true,
+        "row_policy": "exact"
+      }
+    ],
+    "answer_review_criteria": [
+      "The answer identifies v4 with mAP50 0.918.",
+      "The answer identifies v5 with mAP50-95 0.791."
+    ]
+  },
+  "q09_confidence_by_class": {
+    "checks": [
+      {
+        "id": "confidence_by_class",
+        "columns": [
+          {"expected": "class_name", "actual": ["class_name"]},
+          {"expected": "average_confidence", "actual": ["average_confidence", "avg_confidence"]},
+          {
+            "expected": "low_confidence_rate",
+            "actual": [
+              "low_confidence_rate",
+              "low_confidence_rate_pct"
+            ],
+            "normalizer": "rate"
+          }
+        ],
+        "ordered": false,
+        "row_policy": "exact"
+      }
+    ],
+    "answer_review_criteria": [
+      "All class-level averages and low-confidence rates are correct.",
+      "Comparative claims are supported by the rows."
+    ]
+  },
+  "q10_low_confidence_missions": {
+    "checks": [
+      {
+        "id": "low_confidence_missions",
+        "columns": [
+          {"expected": "mission_id", "actual": ["mission_id"]},
+          {"expected": "low_confidence_count", "actual": ["low_confidence_count", "low_confidence_detections"]},
+          {
+            "expected": "low_confidence_rate",
+            "actual": [
+              "low_confidence_rate",
+              "low_confidence_rate_pct"
+            ],
+            "normalizer": "rate"
+          }
+        ],
+        "ordered": true,
+        "row_policy": "exact"
+      }
+    ],
+    "answer_review_criteria": [
+      "The top 10 missions and their order match the reference result.",
+      "Counts and low-confidence rates are stated correctly."
+    ]
+  }
+}

@@ -1,0 +1,72 @@
+[
+  {
+    "id": "q01_region_mission_count",
+    "category": "single_table_aggregation",
+    "question": "How many flight missions are there in each region?",
+    "ordered": false,
+    "reference_sql": "SELECT region, COUNT(*) AS mission_count\n            FROM flight_missions\n            GROUP BY region\n            ORDER BY region"
+  },
+  {
+    "id": "q02_recent_region_leader",
+    "category": "time_filtering",
+    "question": "Relative to the latest mission date in the database, which region had the most missions during the latest three calendar months?",
+    "ordered": true,
+    "reference_sql": "WITH latest_date AS (\n                SELECT MAX(mission_date) AS max_date\n                FROM flight_missions\n            )\n            SELECT fm.region, COUNT(*) AS mission_count\n            FROM flight_missions AS fm\n            CROSS JOIN latest_date AS ld\n            WHERE fm.mission_date >= (\n                DATE_TRUNC('month', ld.max_date) - INTERVAL '2 months'\n            )::date\n              AND fm.mission_date <= ld.max_date\n            GROUP BY fm.region\n            ORDER BY mission_count DESC, fm.region\n            LIMIT 1"
+  },
+  {
+    "id": "q03_monthly_video_trend",
+    "category": "time_series",
+    "question": "Show the monthly trend of total video count and total video duration.",
+    "ordered": true,
+    "reference_sql": "SELECT\n                TO_CHAR(DATE_TRUNC('month', mission_date), 'YYYY-MM') AS month,\n                SUM(video_count) AS total_video_count,\n                ROUND(SUM(total_video_duration_minutes), 2) AS total_duration_minutes\n            FROM flight_missions\n            GROUP BY DATE_TRUNC('month', mission_date)\n            ORDER BY DATE_TRUNC('month', mission_date)"
+  },
+  {
+    "id": "q04_recent_failed_runs",
+    "category": "join_and_filter",
+    "question": "List the 10 most recent failed pipeline runs with mission date, region, failure stage, and error message.",
+    "ordered": true,
+    "reference_sql": "SELECT\n                pr.run_id,\n                fm.mission_date,\n                fm.region,\n                pr.failure_stage,\n                pr.error_message\n            FROM pipeline_runs AS pr\n            JOIN flight_missions AS fm\n              ON fm.mission_id = pr.mission_id\n            WHERE pr.status = 'failed'\n            ORDER BY pr.started_at DESC, pr.run_id DESC\n            LIMIT 10"
+  },
+  {
+    "id": "q05_highest_duplicate_rate",
+    "category": "rate_calculation",
+    "question": "Among successful pipeline runs, which run had the highest duplicate removal rate?",
+    "ordered": true,
+    "reference_sql": "SELECT\n                run_id,\n                mission_id,\n                ROUND(\n                    duplicate_images_removed::numeric\n                    / NULLIF(extracted_images, 0),\n                    4\n                ) AS duplicate_removal_rate\n            FROM pipeline_runs\n            WHERE status = 'success'\n              AND extracted_images > 0\n            ORDER BY duplicate_removal_rate DESC, run_id\n            LIMIT 1"
+  },
+  {
+    "id": "q06_region_quality_rates",
+    "category": "join_and_rate_calculation",
+    "question": "For successful runs, what are the average duplicate removal rate and average final usable image rate for each region?",
+    "ordered": false,
+    "reference_sql": "SELECT\n                fm.region,\n                ROUND(\n                    AVG(\n                        pr.duplicate_images_removed::numeric\n                        / NULLIF(pr.extracted_images, 0)\n                    ),\n                    4\n                ) AS average_duplicate_rate,\n                ROUND(\n                    AVG(\n                        pr.output_images::numeric\n                        / NULLIF(pr.extracted_images, 0)\n                    ),\n                    4\n                ) AS average_usable_rate\n            FROM pipeline_runs AS pr\n            JOIN flight_missions AS fm\n              ON fm.mission_id = pr.mission_id\n            WHERE pr.status = 'success'\n              AND pr.extracted_images > 0\n            GROUP BY fm.region\n            ORDER BY fm.region"
+  },
+  {
+    "id": "q07_monthly_image_flow",
+    "category": "join_and_time_series",
+    "question": "For successful runs, compare total extracted images and total output images by mission month.",
+    "ordered": true,
+    "reference_sql": "SELECT\n                TO_CHAR(\n                    DATE_TRUNC('month', fm.mission_date),\n                    'YYYY-MM'\n                ) AS month,\n                SUM(pr.extracted_images) AS total_extracted_images,\n                SUM(pr.output_images) AS total_output_images\n            FROM pipeline_runs AS pr\n            JOIN flight_missions AS fm\n              ON fm.mission_id = pr.mission_id\n            WHERE pr.status = 'success'\n            GROUP BY DATE_TRUNC('month', fm.mission_date)\n            ORDER BY DATE_TRUNC('month', fm.mission_date)"
+  },
+  {
+    "id": "q08_best_models_by_metric",
+    "category": "multi_metric_comparison",
+    "question": "Which model version has the highest mAP50, and which has the highest mAP50-95?",
+    "ordered": true,
+    "reference_sql": "(\n                SELECT\n                    'map50' AS metric,\n                    model_name,\n                    model_version,\n                    map50 AS metric_value\n                FROM model_metrics\n                ORDER BY map50 DESC, model_version\n                LIMIT 1\n            )\n            UNION ALL\n            (\n                SELECT\n                    'map50_95' AS metric,\n                    model_name,\n                    model_version,\n                    map50_95 AS metric_value\n                FROM model_metrics\n                ORDER BY map50_95 DESC, model_version\n                LIMIT 1\n            )\n            ORDER BY metric"
+  },
+  {
+    "id": "q09_confidence_by_class",
+    "category": "conditional_aggregation",
+    "question": "For each detection class, what are the average confidence and the low-confidence rate, where low confidence is below 0.40?",
+    "ordered": false,
+    "reference_sql": "SELECT\n                class_name,\n                ROUND(AVG(confidence), 4) AS average_confidence,\n                ROUND(\n                    AVG(\n                        CASE\n                            WHEN confidence < 0.40 THEN 1.0\n                            ELSE 0.0\n                        END\n                    ),\n                    4\n                ) AS low_confidence_rate\n            FROM detections\n            GROUP BY class_name\n            ORDER BY class_name"
+  },
+  {
+    "id": "q10_low_confidence_missions",
+    "category": "three_table_join",
+    "question": "Which 10 missions have the highest number of low-confidence detections, and what is the low-confidence rate for each?",
+    "ordered": true,
+    "reference_sql": "SELECT\n                fm.mission_id,\n                COUNT(*) FILTER (\n                    WHERE d.confidence < 0.40\n                ) AS low_confidence_count,\n                ROUND(\n                    COUNT(*) FILTER (\n                        WHERE d.confidence < 0.40\n                    )::numeric / NULLIF(COUNT(*), 0),\n                    4\n                ) AS low_confidence_rate\n            FROM detections AS d\n            JOIN pipeline_runs AS pr\n              ON pr.run_id = d.run_id\n            JOIN flight_missions AS fm\n              ON fm.mission_id = pr.mission_id\n            GROUP BY fm.mission_id\n            ORDER BY\n                low_confidence_count DESC,\n                low_confidence_rate DESC,\n                fm.mission_id\n            LIMIT 10"
+  }
+]

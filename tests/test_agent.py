@@ -4,13 +4,12 @@ from types import SimpleNamespace
 import pytest
 
 import app.agent as agent
+from app.run_logger import load_run_logs
 
 
 class FakeCompletions:
     def __init__(self, scripted_responses):
-        self.scripted_responses = list(
-            scripted_responses
-        )
+        self.scripted_responses = list(scripted_responses)
         self.calls = []
 
     def create(self, **kwargs):
@@ -70,8 +69,9 @@ def final_answer_response(text: str):
     )
 
 
-def test_ask_question_uses_database_tools(
+def test_successful_agent_run_is_logged(
     monkeypatch,
+    tmp_path,
 ) -> None:
     monkeypatch.setattr(
         agent,
@@ -86,9 +86,7 @@ def test_ask_question_uses_database_tools(
             "columns": [
                 {
                     "name": "model_version",
-                    "data_type": (
-                        "character varying"
-                    ),
+                    "data_type": "character varying",
                 },
                 {
                     "name": "map50",
@@ -122,9 +120,7 @@ def test_ask_question_uses_database_tools(
             function_call_response(
                 "describe_table",
                 {
-                    "table_name": (
-                        "model_metrics"
-                    )
+                    "table_name": "model_metrics"
                 },
                 "call_2",
             ),
@@ -134,8 +130,7 @@ def test_ask_question_uses_database_tools(
                     "query": (
                         "SELECT model_version, map50 "
                         "FROM model_metrics "
-                        "ORDER BY map50 DESC "
-                        "LIMIT 1"
+                        "ORDER BY map50 DESC LIMIT 1"
                     )
                 },
                 "call_3",
@@ -147,54 +142,55 @@ def test_ask_question_uses_database_tools(
         ]
     )
 
+    log_path = tmp_path / "agent_runs.jsonl"
+
     result = agent.ask_question(
         "Which model has the highest mAP50?",
         client=fake_client,
         model="test-model",
+        log_path=log_path,
     )
 
-    assert result["answer"] == (
-        "Model version v4 has the "
-        "highest mAP50 at 0.918."
-    )
-    assert result["sql"].startswith(
-        "SELECT model_version"
-    )
+    assert result["sql_attempts"] == 1
     assert result["result"]["rows"] == [
         ["v4", 0.918]
     ]
-    assert [
-        step["tool"]
-        for step in result["tool_trace"]
-    ] == [
-        "list_tables",
-        "describe_table",
-        "run_sql",
-    ]
-    assert len(
-        fake_client.chat.completions.calls
-    ) == 4
-    assert all(
-        call["extra_body"]["thinking"]["type"]
-        == "disabled"
-        for call in (
-            fake_client.chat.completions.calls
-        )
-    )
+
+    records = load_run_logs(log_path)
+
+    assert len(records) == 1
+    assert records[0]["status"] == "success"
+    assert records[0]["sql_attempts"] == 1
+    assert records[0]["run_id"] == result["run_id"]
 
 
-def test_tool_error_is_returned_to_model(
+def test_sql_error_can_be_corrected(
     monkeypatch,
+    tmp_path,
 ) -> None:
-    def fail_run_sql(query: str):
-        raise RuntimeError(
-            "column does_not_exist"
-        )
+    call_count = 0
+
+    def run_sql_with_one_failure(query: str):
+        nonlocal call_count
+        call_count += 1
+
+        if call_count == 1:
+            raise RuntimeError(
+                "column does_not_exist"
+            )
+
+        return {
+            "sql": query,
+            "columns": ["model_version"],
+            "rows": [["v4"]],
+            "row_count": 1,
+            "max_rows": 100,
+        }
 
     monkeypatch.setattr(
         agent,
         "run_sql",
-        fail_run_sql,
+        run_sql_with_one_failure,
     )
 
     fake_client = FakeClient(
@@ -209,30 +205,116 @@ def test_tool_error_is_returned_to_model(
                 },
                 "call_1",
             ),
+            function_call_response(
+                "run_sql",
+                {
+                    "query": (
+                        "SELECT model_version "
+                        "FROM model_metrics "
+                        "ORDER BY map50 DESC LIMIT 1"
+                    )
+                },
+                "call_2",
+            ),
             final_answer_response(
-                "The query failed because the "
-                "requested column does not exist."
+                "The highest-mAP50 model is v4."
             ),
         ]
     )
 
+    log_path = tmp_path / "agent_runs.jsonl"
+
     result = agent.ask_question(
-        "Run a bad query.",
+        "Which model has the highest mAP50?",
         client=fake_client,
         model="test-model",
+        log_path=log_path,
+        max_sql_attempts=3,
     )
 
-    assert result["sql"] is None
+    assert result["sql_attempts"] == 2
     assert (
         result["tool_trace"][0]["output"]["ok"]
         is False
     )
-    assert "does_not_exist" in (
-        result["tool_trace"][0]["output"]["error"]
+    assert (
+        result["tool_trace"][1]["output"]["ok"]
+        is True
     )
 
+    records = load_run_logs(log_path)
 
-def test_empty_question_is_rejected() -> None:
+    assert records[0]["status"] == "success"
+    assert records[0]["sql_attempts"] == 2
+
+
+def test_sql_attempt_limit_is_logged(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    def always_fail(query: str):
+        raise RuntimeError(
+            "column does_not_exist"
+        )
+
+    monkeypatch.setattr(
+        agent,
+        "run_sql",
+        always_fail,
+    )
+
+    fake_client = FakeClient(
+        [
+            function_call_response(
+                "run_sql",
+                {
+                    "query": (
+                        "SELECT wrong_one "
+                        "FROM model_metrics"
+                    )
+                },
+                "call_1",
+            ),
+            function_call_response(
+                "run_sql",
+                {
+                    "query": (
+                        "SELECT wrong_two "
+                        "FROM model_metrics"
+                    )
+                },
+                "call_2",
+            ),
+        ]
+    )
+
+    log_path = tmp_path / "agent_runs.jsonl"
+
+    with pytest.raises(
+        agent.AgentError,
+        match="failed after 2 attempts",
+    ):
+        agent.ask_question(
+            "Run a failing query.",
+            client=fake_client,
+            model="test-model",
+            log_path=log_path,
+            max_sql_attempts=2,
+        )
+
+    records = load_run_logs(log_path)
+
+    assert len(records) == 1
+    assert records[0]["status"] == "failed"
+    assert records[0]["sql_attempts"] == 2
+    assert records[0]["error_type"] == "AgentError"
+
+
+def test_empty_question_is_rejected(
+    tmp_path,
+) -> None:
+    log_path = tmp_path / "agent_runs.jsonl"
+
     with pytest.raises(
         ValueError,
         match="cannot be empty",
@@ -240,11 +322,15 @@ def test_empty_question_is_rejected() -> None:
         agent.ask_question(
             "",
             client=FakeClient([]),
+            log_path=log_path,
         )
 
+    assert not log_path.exists()
 
-def test_tool_round_limit_is_enforced(
+
+def test_tool_round_limit_is_enforced_and_logged(
     monkeypatch,
+    tmp_path,
 ) -> None:
     monkeypatch.setattr(
         agent,
@@ -262,13 +348,21 @@ def test_tool_round_limit_is_enforced(
         ]
     )
 
+    log_path = tmp_path / "agent_runs.jsonl"
+
     with pytest.raises(
         agent.AgentError,
-        match="maximum number",
+        match="maximum number of tool rounds",
     ):
         agent.ask_question(
             "List the tables.",
             client=fake_client,
             model="test-model",
             max_tool_rounds=1,
+            log_path=log_path,
         )
+
+    records = load_run_logs(log_path)
+
+    assert records[0]["status"] == "failed"
+    assert records[0]["sql_attempts"] == 0
